@@ -98,8 +98,9 @@ That is not enough:
 | AIROC WiFi shell, alone | 749 kB |
 | the two together plus MQTT | overflows 768 kB by 216 kB |
 
-An overlay describing the real 2 MB, giving `slot0` 1792 kB of it, is required
-rather than an optimization.
+An overlay that widens `slot0_partition` to 1792 kB is required rather than an
+optimization. **Widen the partition only. Leave the size of `flash0` alone**, for
+the reason in the next section.
 
 ### The STM32H7 bank 2 trap, which is nasty
 
@@ -107,7 +108,7 @@ rather than an optimization.
 
 On a dual-core H7, Zephyr's flash driver **doubles** the `flash0` size it reads
 from devicetree, because the standard device tree declares 1 MB for a 2 MB part.
-Describe the real 2 MB in your overlay - which section above says you must - and
+Override that size with the real 2 MB and
 the driver computes 4 MB, which no part in the series has. The bank boundary
 moves, **every address in bank 2 is classified as bank 1**, and writes to bank 2
 go out through the wrong control register and raise `PGSERR`.
@@ -118,6 +119,64 @@ even possible.
 
 This one costs an afternoon if you do not know it, and the symptom - staging
 works, writing fails, partway up the slot - looks exactly like bad flash.
+
+A `PGSERR` (programming sequence error) in bank 2 that appears on a **read**, at
+boot, is something else: the next section.
+
+### The second core starts inside your application
+
+**Measured, other board**, on the same STM32H747, and it disables updates.
+
+At every reset the Cortex-M4 starts by itself (option bit `BCM4`, set on the
+board measured) from `0x08100000`. The layout above puts that address in the
+middle of `slot0`, so the M4 takes its stack pointer and start address from
+whatever bytes the application has there. They change with every build.
+
+One release had bytes that put the stack in flash. The M4 faulted, tried to save
+its state to flash, and set `PGSERR` in bank 2. Zephyr's H7 flash driver returns
+an error from a read when an error flag is already set, whoever set it. So
+MCUboot's first read of the `slot0` header failed, it logged this, and it started
+the old image without looking at the staged one:
+
+```
+<err> flash_stm32h7: Status Bank2: 0x40000
+<wrn> mcuboot: Failed reading image headers; Image=0
+```
+
+Every update after that release was skipped, across software resets, the RST
+button and a full power-off. Nothing was wrong with the images, the key or the
+swap state. The release before it had different bytes there and had updated
+normally.
+
+**Required: clear the flash error flags before MCUboot reads anything.** An
+initialization function added to the bootloader build does it, with no change to
+MCUboot:
+
+```c
+static int clear_flash_errors(void)
+{
+	const uint32_t errors = FLASH_SR_WRPERR | FLASH_SR_PGSERR | FLASH_SR_STRBERR |
+				FLASH_SR_INCERR | FLASH_SR_OPERR | FLASH_SR_RDPERR |
+				FLASH_SR_RDSERR;
+
+	FLASH->CCR1 = errors;
+	FLASH->CCR2 = errors;
+	return 0;
+}
+SYS_INIT(clear_flash_errors, APPLICATION, 99);
+```
+
+**Measured, other board**: with that one change the staged update installed over
+the release that had blocked it.
+
+**Recommended as well: keep the M4 off.** The function above stops the flag from
+blocking updates, but the M4 still runs stray bytes. **Read**, not yet done:
+clear `BCM4`, and set `CONFIG_STM32H7_BOOT_M4_AT_INIT=n` in the bootloader and
+the application, because it defaults to `y` and starts the M4 even with `BCM4`
+clear. Take care with the first: `BCM4` shares an option register with the read
+protection level.
+
+Whether the Arduino bootloader is affected has not been measured.
 
 ### The two ends must agree about swap mode
 
@@ -155,6 +214,10 @@ Two things recorded so nobody repeats them:
 The ROM bootloader is in silicon. It cannot be erased or overwritten by anything
 you flash, so **BOOT0 + RST always works** and nothing reachable from software
 is a brick.
+
+**If you can reach BOOT0.** Once the board is in an enclosure, the only fix for a
+bad bootloader is to open it. Before closing it up, install the bootloader you
+mean to leave there and prove one complete update over the network.
 
 ### The chainload alternative, for assemblies where BOOT0 is not reachable
 
@@ -230,6 +293,9 @@ Three recovery notes, all **measured, other board**:
   attaching it resets the board, which is how you capture a boot, but it also
   means a request staged beforehand is consumed by that very reset. Stage first,
   then attach.
+- With no probe, leave the log in unused RAM and let the application serve it:
+  [`RELIABILITY.md`](RELIABILITY.md) section 4. Ship the bootloader that way, so
+  the first skipped update can be explained without opening anything.
 - Keep a **single-slot recovery bootloader** build around for the deadlock where
   a half-finished swap stops the application booting at all - and the
   application is the only thing that can erase the external slot.
@@ -331,6 +397,9 @@ the workspace, the radio does not come up at all.
   or install MCUboot and get revert, which is the reason to go.
 - Widen the flash partition, and then watch out: on a dual-core H7, describing
   the real 2 MB makes the driver compute 4 MB and misroute every bank 2 write.
+- **Clear the flash error flags before MCUboot's first read.** The M4 starts from
+  the middle of `slot0` at every reset, and the flag its crash can leave makes
+  MCUboot skip every update. Section 3.
 - Put the slot map in one file both builds include.
 - BOOT0 + RST to install the bootloader; chainloading at `0x08040000` is the
   safer variant and the only one on assemblies without BOOT0.

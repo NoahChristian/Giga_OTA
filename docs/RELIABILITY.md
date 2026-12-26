@@ -104,6 +104,21 @@ The outward sign is a missing log line, from a bootloader that ships with no
 console. So the symptom is: uploads succeed, the board reboots, and nothing
 changes, forever.
 
+**That symptom has a second cause, and clearing the swap state does not fix it.**
+**Measured, other board**: the running application had left a flash error flag
+set, the bootloader's first read failed on it, and every update was skipped.
+[`ZEPHYR.md`](ZEPHYR.md) section 3 has the cause and the fix. Tell the two apart
+before clearing anything:
+
+| | a swap that died partway | a flash error left set |
+|---|---|---|
+| bootloader's log | no `Swap type` line, no error | `Failed reading image headers` |
+| primary slot's trailer | `copy_done` not set | normal: `copy_done` and `image_ok` set, or empty |
+| clearing the swap state | fixes it | changes nothing |
+
+A primary trailer whose swap type still reads "test" beside `copy_done` and
+`image_ok` is a swap that **finished**. It is not leftover state.
+
 The general form, which is not specific to MCUboot: **the thing that stages an
 update keeps state, and that state survives the failure that created it.** Find
 out where it lives and have a command that clears it, before you need one.
@@ -145,6 +160,18 @@ board**: a shell command that prints what the bootloader decides from - slot
 geometry, both image headers checked against the magic, and the swap type it
 would choose - turns an invisible decision into a readable one. It exists
 precisely because the bootloader declines in silence.
+
+**But that is the application's opinion, not the bootloader's.** **Measured,
+other board**: the command answered "test" while the bootloader skipped the same
+update on every boot. The application reads the slots seconds later, under
+different conditions. Only the bootloader's own log says what it did.
+
+That log does not need a debug probe. **Measured, other board**: point the
+bootloader's SEGGER Real-Time Transfer (RTT) log buffer at a RAM region neither
+image uses - `SRAM4`, 64 kB at
+`0x38000000` on this part - and the application can read it after the jump and
+serve it over the network. It survives a warm reset and not a power cycle. Treat
+what is there as untrusted input: after a power-on it is noise.
 
 The equivalent here is already half-built and worth finishing: this sketch reads
 the QSPI partition table at boot and puts the answer on screen. The same place
@@ -244,6 +271,18 @@ skips the transport, the staging, the slot bookkeeping and the confirm. It is
 the right tool when the application is too broken to accept an upload, and it is
 not a test of anything that ships.
 
+### Prove a version can be replaced, not only installed
+
+A successful update is evidence about the version that was **running**, not the
+one that arrived. **Measured, other board**: a release installed over WiFi
+without a fault and then blocked every update after it, because of bytes in its
+own image.
+
+So the test of release N is staging N+1 on top of it. Build the same source with
+only the version changed and send it. Do that before N goes anywhere that is hard
+to reach, and **before the enclosure is closed**: the bootloader in its final
+form, then one complete update with nobody touching the board.
+
 On this sketch the same rule has a cheaper form: prove the signature check in
 **both directions in one boot** - unsigned rejected, then signed accepted. Doing
 them in separate boots hides the one-`begin()`-per-boot bug documented in
@@ -260,6 +299,9 @@ them in separate boots hides the one-`begin()`-per-boot bug documented in
   first line of `main()`.
 - Whatever stages your update keeps state that survives a failed staging. Know
   where it is and have a way to clear it.
+- An update that is skipped has more than one cause. Read the bootloader's own
+  log before clearing anything.
+- Prove each release can be replaced before it goes where you cannot reach it.
 - Ask the device for its erase geometry. Twice now, assuming it has been the
   bug.
 - Breadcrumbs in retained RAM, flushed out of the D-cache, are the difference
