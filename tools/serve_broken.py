@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Noah Christian
 """Serve a deliberately broken update, to prove a failed OTA is survivable.
 
 An update mechanism is only safe if you have watched it fail. The two failures

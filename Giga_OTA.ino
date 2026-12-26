@@ -1,4 +1,7 @@
 /*
+  SPDX-License-Identifier: MIT
+  Copyright (c) 2026 Noah Christian
+
   Giga_OTA - a minimal over-the-air firmware update on an Arduino GIGA R1 WiFi,
   with an LVGL screen so the result is visible rather than inferred.
 

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Noah Christian
 """Simulate a real touchscreen tap, so a PC script can drive the UI.
 
 Sends 'P' + 3-digit x + 3-digit y (zero-padded, e.g. "P402242" for

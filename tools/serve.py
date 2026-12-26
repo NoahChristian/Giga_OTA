@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Noah Christian
 """Serve an update image over plain HTTP, and print the URL to paste.
 
 The board fetches its update from a URL. In development that URL is almost
